@@ -1,7 +1,4 @@
-import { getGeminiModel } from '../lib/gemini'
-import { buildChecklistPrompt, validateChecklistResponse } from '../lib/checklistPrompt'
 import { supabase } from '../lib/supabase'
-
 
 /**
  * Generate personalized disaster preparedness checklist
@@ -9,86 +6,22 @@ import { supabase } from '../lib/supabase'
  */
 export async function generateChecklist(userId) {
   try {
-    const { profile, riskScores } = await getUserDataForChecklist(userId)
-    
-    if (!profile || !riskScores) {
-      throw new Error('Missing user profile or risk scores')
-    }
-    
-    const prompt = buildChecklistPrompt(profile, riskScores)
-    
-    const model = getGeminiModel()
-    
-    // Retry logic with exponential backoff for 503 and 429 errors
-    let result = null
-    let maxRetries = 3
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        result = await model.generateContent(prompt)
-        break // Success
-      } catch (err) {
-        if (attempt === maxRetries) throw err
-        
-        // Check if error is a rate limit or service unavailable
-        if (err.message && (err.message.includes('503') || err.message.includes('429'))) {
-          const delayMs = Math.pow(2, attempt) * 1000 + Math.random() * 1000 // Exponential backoff with jitter
-          console.warn(`Gemini API high demand (attempt ${attempt}/${maxRetries}). Retrying in ${Math.round(delayMs)}ms...`)
-          await new Promise(resolve => setTimeout(resolve, delayMs))
-        } else {
-          throw err // Not a retryable error
-        }
-      }
-    }
+    const items = await requestAiChecklist()
+    await saveChecklistToDatabase(userId, items)
 
-    const response = await result.response
-    let text = response.text()
-    
-    text = text
-      .replace(/```json\s*/gi, '')
-      .replace(/```\s*/g, '')
-      .trim()
-
-    // Strategy 1: try to parse the whole text
-    // Strategy 2: extract the first {...} block (handles leading/trailing prose)
-    let checklistData
-    let parseError = null
-    try {
-      checklistData = JSON.parse(text)
-    } catch (e1) {
-      parseError = e1
-      // Find the outermost JSON object
-      const match = text.match(/\{[\s\S]*\}/)
-      if (match) {
-        try {
-          checklistData = JSON.parse(match[0])
-          parseError = null
-        } catch (e2) {
-          parseError = e2
-        }
-      }
-    }
-
-    if (parseError || !checklistData) {
-      console.error('JSON parse failed. Raw response (first 800 chars):', text.substring(0, 800))
-      throw new Error('Failed to parse Gemini response as JSON')
-    }
-    
-    const validation = validateChecklistResponse(checklistData)
-    if (!validation.isValid) {
-      console.error('Validation errors:', validation.errors)
-      throw new Error(`Invalid checklist: ${validation.errors.join(', ')}`)
-    }
-    
-    await saveChecklistToDatabase(userId, checklistData.items)
-    
     return {
       success: true,
-      items: checklistData.items
+      items
     }
-    
+
   } catch (error) {
     console.error('Checklist generation error:', error)
-    
+
+    // Over the daily limit: keep the checklist the user already has
+    if (error.code === 'DAILY_LIMIT') {
+      return { success: false, error: error.message, items: [] }
+    }
+
     // Return fallback generic checklist
     return {
       success: false,
@@ -99,34 +32,25 @@ export async function generateChecklist(userId) {
 }
 
 /**
- * Get user profile and risk scores for checklist generation
+ * Ask our own server function (api/checklist.js) for the AI checklist.
+ * It holds the Gemini key, reads the user's profile and counts daily use.
  */
-async function getUserDataForChecklist(userId) {
-  try {
-    // Get profile
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('user_id', userId)
-      .single()
-    
-    if (profileError) throw profileError
-    
-    // Get risk scores
-    const { data: riskScores, error: riskError } = await supabase
-      .from('risk_scores')
-      .select('*')
-      .eq('user_id', userId)
-      .single()
-    
-    if (riskError) throw riskError
-    
-    return { profile, riskScores }
-    
-  } catch (error) {
-    console.error('Error fetching user data:', error)
+async function requestAiChecklist() {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) throw new Error('Not authenticated')
+
+  const response = await fetch('/api/checklist', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.access_token}` }
+  })
+  const body = await response.json().catch(() => null)
+
+  if (!response.ok || !body?.items) {
+    const error = new Error(body?.error || 'The AI service is unavailable')
+    error.code = body?.code
     throw error
   }
+  return body.items
 }
 
 /**

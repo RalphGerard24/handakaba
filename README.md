@@ -26,6 +26,7 @@ Metro Manila city, municipality, and barangay boundaries are standard geographic
 - **Frontend:** React (Vite)
 - **Styling:** TailwindCSS / Vanilla CSS
 - **Backend/Database:** Supabase (PostgreSQL)
+- **AI Checklist:** Google Gemini, called from a Vercel server function
 - **Mapping:** React Leaflet / OpenStreetMap
 
 ## Getting Started
@@ -35,11 +36,13 @@ Metro Manila city, municipality, and barangay boundaries are standard geographic
    ```bash
    npm install
    ```
-3. Set up your `.env.local` with your Supabase credentials:
+3. Set up your `.env.local` with your Supabase and Gemini credentials:
    ```
    VITE_SUPABASE_URL=your_supabase_url
    VITE_SUPABASE_ANON_KEY=your_anon_key
+   GEMINI_API_KEY=your_gemini_api_key
    ```
+   `GEMINI_API_KEY` is used only by the server function in `api/checklist.js`. Never give it a `VITE_` prefix, because Vite publishes those values to every visitor.
 4. Run the development server:
    ```bash
    npm run dev

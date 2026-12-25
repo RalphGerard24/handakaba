@@ -114,8 +114,6 @@ export default function ChecklistDisplay() {
         throw new Error(result.error || 'Generation failed')
       }
 
-      await incrementRegenerateCount(user.id)
-
       await logAuditEvent('CHECKLIST_GENERATED', {
         items_count: result.items.length,
         regenerate_count: regenerateCount + 1
@@ -133,17 +131,6 @@ export default function ChecklistDisplay() {
     } finally {
       setGenerating(false)
     }
-  }
-
-  async function incrementRegenerateCount(userId) {
-    const today = new Date().toISOString().split('T')[0]
-    await supabase
-      .from('regenerate_count')
-      .upsert({
-        user_id: userId,
-        count: regenerateCount + 1,
-        last_reset_date: today
-      }, { onConflict: 'user_id' })
   }
 
   async function handleToggle(itemId) {
